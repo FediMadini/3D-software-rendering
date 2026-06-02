@@ -1,0 +1,5 @@
+.cache/
+.vscode/
+bin/
+compile_commands.json
+TODO.md
