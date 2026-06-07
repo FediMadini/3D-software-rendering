@@ -1,6 +1,5 @@
 #include <math.h>
 #include <stdint.h>
-#include <stdio.h> // to be removed
 
 #include <graphics.h>
 #include <private-graphics.h>
@@ -27,120 +26,184 @@ void set_frame_buffer(uint32_t *pixels_buffer, int32_t display_width, int32_t di
 
 void clear(uint32_t color)
 {
-    const int32_t size = frame_buffer.display_width * frame_buffer.display_height;
-    for (uint32_t i = 0; i < size; i++)
+    Vertex2D vertex;
+    for (vertex.y = 0; vertex.y < frame_buffer.display_height; vertex.y++)
     {
-        *(frame_buffer.pixels_buffer + i) = color;
+        for (vertex.x = 0; vertex.x < frame_buffer.display_width; vertex.x++)
+        {
+            draw_point(&vertex, color);
+        }
     }
 }
+
+void draw_point(const Vertex2D *vertex, uint32_t color)
+{
+    // point is outside of screen​
+    if (
+        vertex->x >= frame_buffer.display_width ||
+        vertex->y >= frame_buffer.display_height ||
+        vertex->x < 0 ||
+        vertex->y < 0)
+        return;
+
+    const int32_t offset = vertex->y * frame_buffer.display_width + vertex->x;
+
+    *(frame_buffer.pixels_buffer + offset) = color;
+}
+
+// TODO make the function shorter
+void draw_line(const Vertex2D *vertex_1, const Vertex2D *vertex_2, uint32_t color)
+{      
+    const int32_t x1 = vertex_1->x;
+    const int32_t x2 = vertex_2->x;
+    const int32_t y1 = vertex_1->y;
+    const int32_t y2 = vertex_2->y;
+    // vertical line
+    if (x1 == x2)
+    {
+        const int32_t y_min = MIN(y1, y2);
+        const int32_t y_max = MAX(y1, y2);
+
+        Vertex2D vertex = {.x = x1};
+        for (vertex.y = y_min; vertex.y <= y_max; vertex.y++)
+        {
+            draw_point(&vertex, color);
+        }
+        return;
+    }
+    const int32_t x_min = MIN(x1, x2);
+    const int32_t x_max = MAX(x1, x2);
+    // horizontal line
+    if (y1 == y2)
+    {
+        Vertex2D vertex = {.y = y1};
+        for (vertex.x = x_min; vertex.x <= x_max; vertex.x++)
+        {
+           draw_point(&vertex, color);
+        }
+        return;
+    }
+    // normal line
+    Vertex2D vertex = {0};
+    for (vertex.x = x_min; vertex.x <= x_max; vertex.x++)
+    {
+        double y_nominator = (y2 - y1) * (vertex.x - x2) + y2 * (x2 - x1);
+        vertex.y = (int32_t) round(y_nominator / (x2 - x1));
+        draw_point(&vertex, color);
+    }
+}
+
 void draw_triangle(const Vertex2D *vertices, uint32_t color)
 {
-    int32_t triangle_min_y = MIN(vertices[0].y, MIN(vertices[1].y, vertices[2].y));
-    int32_t triangle_max_y = MAX(vertices[0].y, MAX(vertices[1].y, vertices[2].y));
-
-    int32_t triangle_min_x = MIN(vertices[0].x, MIN(vertices[1].x, vertices[2].x));
-    int32_t triangle_max_x = MAX(vertices[0].x, MAX(vertices[1].x, vertices[2].x));
-
-    // is triangle outside of the display screen
-    if (
-        triangle_max_y < 0 || triangle_min_y > frame_buffer.display_height - 1 ||
-        triangle_max_x < 0 || triangle_min_x > frame_buffer.display_width - 1)
-        {
-            return;
-        }
-
-    // some part of the triangle is inside display and some is outside
-    triangle_min_y = MAX(triangle_min_y, 0);
-    triangle_max_y = MIN(triangle_max_y, frame_buffer.display_height - 1);
-
-    for (int32_t y = triangle_min_y; y <= triangle_max_y; y++)
+    const int32_t triangle_y_min = MIN(vertices[0].y, MIN(vertices[1].y, vertices[2].y));
+    const int32_t triangle_y_max = MAX(vertices[0].y, MAX(vertices[1].y, vertices[2].y));
+    // TODO stop iteration after x_begin & x_end are found
+    for (int32_t y = triangle_y_min; y <= triangle_y_max; y++)
     {
         int32_t x_begin = ~(1 << 31);
         int32_t x_end = -1;
-
-        edge_loop:
-        for (uint32_t i = 0; i < 2; i++)
+        // iterate over the triangle edges: 0,1 .. 1,2 .. 2,0
+        for (uint32_t i = 0; i < 3; i++)
         {
-            for (uint32_t j = i + 1; j < 3; j++)
+            const int32_t x1 = vertices[i].x;
+            const int32_t y1 = vertices[i].y;
+            const int32_t x2 = vertices[(i + 1) % 3].x;
+            const int32_t y2 = vertices[(i + 1) % 3].y;
+            // no intersection with edge i,j
+            if (y < MIN(y1, y2) || y > MAX(y1, y2))
             {
-                int32_t triangle_edge_min_y = MIN(vertices[i].y, vertices[j].y);
-                int32_t triangle_edge_max_y = MAX(vertices[i].y, vertices[j].y);
-
-                if (y <  triangle_edge_min_y || triangle_edge_max_y < y)
-                {
-                    continue;
-                }
-
-                // is horizontal line
-                if (vertices[i].y == vertices[j].y)
-                {
-                    x_begin = MIN(vertices[i].x, vertices[j].x);
-                    x_end = MAX(vertices[i].x, vertices[j].x);
-                    break edge_loop;
-                }
-
-                int32_t x;
-                // is vertical straight line
-                if (vertices[i].x == vertices[j].x)
-                {
-                    x = vertices[i].x;
-                } else
-                {
-                    double nominator = (y - vertices[j].y) * (vertices[j].x - vertices[i].x);
-                    double denominator = vertices[j].y - vertices[i].y;
-                    x = (int32_t) round(nominator / denominator + vertices[j].x);
-                }
-
-                x_begin = MIN(x_begin, x);
-                x_end = MAX(x_end, x);
+                continue;
             }
-        }
-        // 0 <= x <= frame_buffer.display_width - 1 : clipping
-        x_begin = MAX(x_begin, 0);
-        x_end = MIN(x_end, frame_buffer.display_width - 1);
+            // horizontal edge 
+            if (y1 == y2)
+            {
+                x_begin = MIN(x1, x2);
+                x_end = MAX(x1, x2);
+                break;
+            }
+            // vertical edge
+            if (x1 == x2)
+            {
+                x_begin = MIN(x1, x_begin);
+                x_end = MAX(x1, x_end);
+                continue;
+            }
+            // normal edge
+            double nominator = (y - y2) * (x2 - x1);
+            int32_t x = (int32_t) round(nominator / (y2 - y1) + x2);
 
-        printf("y = %d, x_begin = %d, x_end = %d\n", y, x_begin, x_end);
-        for (int32_t x = x_begin; x <= x_end; x++)
-        {
-            *(frame_buffer.pixels_buffer + y * frame_buffer.display_width + x) = color;
+            x_begin = MIN(x, x_begin);
+            x_end = MAX(x, x_end);
         }
+        // clipping is done by draw_point
+        draw_line(
+            &(Vertex2D) {.x = x_begin, .y = y},
+            &(Vertex2D) {.x = x_end, .y = y},
+            color);
     }
 }
 
-void translateX(Vertex2D *vertices, int32_t offset)
+Vertex2D translateX(Vertex2D *vertex, int32_t offset)
 {
-    for (uint32_t i = 0; i < 3; i++)
-    {
-        (vertices + i)->x += offset;
-    }
+    return (Vertex2D) {
+        .x = vertex->x + offset, 
+        .y = vertex->y
+    };
 }
 
-void translateY(Vertex2D *vertices, int32_t offset)
+Vertex2D translateY(Vertex2D *vertex, int32_t offset)
 {
-    for (uint32_t i = 0; i < 3; i++)
-    {
-        (vertices + i)->y += offset;
-    }
+    return (Vertex2D) {
+        .x = vertex->x,
+        .y = vertex->y + offset 
+    };
 }
 
 // angle is clockwise
-void rotate(Vertex2D *vertices, double angle_in_radians)
+Vertex2D rotate(Vertex2D *vertex, double angle_in_radians)
 {
     const double cosine = cos(angle_in_radians);
     const double sine = sin(angle_in_radians);
 
-    for (uint32_t i = 0; i < 3; i++)
-    {
-        (vertices + i)->x = (int32_t) round(vertices[i].x * cosine - vertices[i].y * sine);
-        (vertices + i)->y = (int32_t) round(vertices[i].x * sine + vertices[i].y * cosine);
-    }
+    return (Vertex2D) {
+        .x = (int32_t) round(vertex->x * cosine - vertex->y * sine),
+        .y = (int32_t) round(vertex->x * sine + vertex->y * cosine)
+    };
 }
 
-void scale(Vertex2D *vertices, int32_t factor)
+Vertex2D scale(Vertex2D *vertex, int32_t factor)
 {
-    for (uint32_t i = 0; i < 3; i++)
-    {
-        (vertices + i)->x *= factor;
-        (vertices + i)->y *= factor;
-    }
+    return (Vertex2D) {
+        .x = vertex->x * factor,
+        .y = vertex->y * factor
+    };
+}
+
+Vertex2D project(Vertex3D *vertex)
+{
+    // TODO divion by z looses precision use round instead ?
+    return (Vertex2D) {
+        .x = vertex->x / vertex->z,
+        .y = vertex->y / vertex->z
+    };
+}
+// test if 2*(x-xmin)/(xmax-xmin)+1 is more precise
+void canonical_view_volume(Vertex3D *vertex_3d, Vertex3D *volume_min_vertex, Vertex3D *volume_max_vertex)
+{
+    const int32_t x_min = volume_min_vertex->x;
+    const int32_t x_max = volume_max_vertex->x;
+    vertex_3d->x = (2 * vertex_3d->x - x_min -x_max ) / (x_max - x_min);
+
+    const int32_t y_min = volume_min_vertex->y;
+    const int32_t y_max = volume_max_vertex->y;
+    vertex_3d->y = (2 * vertex_3d->y - y_min - y_max) / (y_max - y_min);
+    // vertex_3d->z = (2 * vertex_3d->z - volume_min_vertex->z - volume_max_vertex->z) / (volume_max_vertex->z - volume_min_vertex->z);
+}
+// from [-1, 1] to [0, w]
+Vertex2D screen(Vertex3D *vertex_3d)
+{
+    return (Vertex2D) {
+        .x = (vertex_3d->x + 1) / 2 * frame_buffer.display_width,
+        .y = (vertex_3d->y + 1) / 2 * frame_buffer.display_height
+    };
 }
